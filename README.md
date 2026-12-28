@@ -25,7 +25,7 @@
 
 ## 运行环境
 
-- 浏览器：Chrome 94+ / Edge 94+（推荐）
+- 浏览器：Chrome 94+ / Edge 94+（推荐，需支持 WebAssembly SIMD）
 - 协议：必须通过 `http://localhost` 或 `https` 访问（`file://` 协议不支持屏幕共享和 WASM 部分功能）
 - 本地服务：Python 3+ 或 Node.js 任一即可，用于启动本地 HTTP 服务
 
@@ -38,24 +38,28 @@ git clone https://github.com/jiangzhiweivee/Video_Player_Eng_subtitles.git
 cd Video_Player_Eng_subtitles
 ```
 
-### 2. ASR 依赖说明
+### 2. 启动本地 HTTP 服务
 
-推荐使用 int8 量化版英文流式模型，整套约 70 MB，单文件最大 68 MB，未超出 GitHub 单文件限制，**可直接放入仓库随项目提交，开箱即用**。
+```bash
+# Python 3
+python -m http.server 8000
 
-> 如果仓库已内置模型和运行时，可跳过本步骤直接启动服务。
+# 或 Node.js
+npx serve .
+```
 
-1. **下载 sherpa-onnx WebAssembly 运行时**
-   - 前往 [sherpa-onnx 官方发布页](https://github.com/k2-fsa/sherpa-onnx/releases) 下载最新的 wasm 版本运行时
-   - 解压后将 `sherpa-onnx.js` 和 `sherpa-onnx.wasm` 放入项目 `sherpa-onnx/` 目录
-   - WASM 运行时体积约数 MB，可直接提交进仓库
-2. **下载英文流式识别模型（推荐 int8 量化版）**
-   - 推荐模型：`sherpa-onnx-streaming-zipformer-en-2023-06-26`（int8 版本）
-   - 解压后将 int8 版 encoder 文件重命名为 `encoder.onnx`，连同 `decoder.onnx`、`joiner.onnx`、`tokens.txt` 一并放入项目 `models/sherpa-onnx-streaming-zipformer-en-2023-06-26/` 目录
-   - 整套模型约 70 MB，可直接提交进 Git 仓库
+然后浏览器打开 `http://localhost:8000`，选择本地视频或共享窗口，点击「开始实时字幕」。首次启动会加载约 84 MB 的 WASM 运行时与 int8 模型数据（全部本地文件，无外网请求）。
 
-> 注意：fp32 完整版模型单文件超过 250 MB，超出 GitHub 100 MB 单文件推送限制，如需使用请通过 Git LFS 管理，或本地存放不提交。
+## 离线模型与运行时
 
-最终目录结构：
+仓库已内置可直接运行的英文流式 ASR，无需额外下载：
+
+- **识别模型**：`sherpa-onnx-streaming-zipformer-en-2023-06-26`（int8 量化版，来自 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 官方 asr-models 发布包）
+  - `encoder.onnx`（70,108,816 B）、`decoder.onnx`（540,688 B）、`joiner.onnx`（259,416 B）、`tokens.txt`（5,048 B），约 70 MB
+  - 官方模型包 SHA-256：`639e25b578e9e997131402199419c13a941f8e4e198e2da1ce57dbf5cf401282`
+- **WASM 运行时**：官方 sherpa-onnx v2.0.4 WebAssembly ASR 运行时（`sherpa-onnx.js`、`sherpa-onnx.wasm`、`sherpa-onnx-asr.js`），并将上述 int8 模型重打包为 `sherpa-onnx.data`（70,913,968 B），与页面默认配置 `./encoder.onnx`、`./decoder.onnx`、`./joiner.onnx`、`./tokens.txt` 对齐。
+
+目录结构：
 
 ```text
 Video_Player_Eng_subtitles/
@@ -64,7 +68,9 @@ Video_Player_Eng_subtitles/
 ├── .gitignore
 ├── sherpa-onnx/
 │   ├── sherpa-onnx.js
-│   └── sherpa-onnx.wasm
+│   ├── sherpa-onnx.wasm
+│   ├── sherpa-onnx.data      # 内置 int8 模型权重的 Emscripten 数据包
+│   └── sherpa-onnx-asr.js    # OnlineRecognizer JS API 封装
 └── models/
     └── sherpa-onnx-streaming-zipformer-en-2023-06-26/
         ├── encoder.onnx
@@ -72,3 +78,13 @@ Video_Player_Eng_subtitles/
         ├── joiner.onnx
         └── tokens.txt
 ```
+
+### 验证结果
+
+使用模型包自带的官方测试音频 `0.wav`（16 kHz 单声道，6.63 秒）经完整 WASM 推理链路验证，识别输出与官方 `trans.txt` 完全一致：
+
+```text
+AFTER EARLY NIGHTFALL THE YELLOW LAMPS WOULD LIGHT UP HERE AND THERE THE SQUALID QUARTER OF THE BROTHELS
+```
+
+> 说明：当前仅内置英文识别模型，中文翻译栏为占位（显示「中文翻译待接入」）；如需中文翻译，可自行接入翻译模型或 API。

@@ -701,27 +701,84 @@
       el.clearBtn.disabled = false;
     }
 
-    // Placeholder local ASR adapter.
-    // In production, replace with sherpa-onnx WASM:
-    //   1. init module loader from local WASM files;
-    //   2. load ONNX model + tokens;
-    //   3. create online recognizer and online stream;
-    //   4. feed 16 kHz mono Float32Array;
-    //   5. decode and read result.text / result.isFinal.
+    // Offline local ASR adapter backed by official sherpa-onnx WebAssembly runtime
+    // and the int8 English streaming Zipformer model bundled in ./sherpa-onnx/.
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error(`无法加载本地脚本：${src}`));
+        document.head.appendChild(script);
+      });
+    }
+
     const localAsrAdapter = {
+      _runtimeReady: null,
+      _recognizer: null,
+      _stream: null,
+
       async loadModel() {
-        // No real model is bundled in this MVP.
-        // The UI flow remains complete so the WASM integration can be plugged in here.
-        throw new Error('本地 ASR 模型尚未在当前演示包中挂载。请按 README 接入 sherpa-onnx WASM 与模型。');
+        if (!this._runtimeReady) {
+          this._runtimeReady = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('WASM 运行时加载超时，请确认通过 http://localhost 访问')), 90000);
+            window.Module = {
+              locateFile(path) {
+                return `./sherpa-onnx/${path.split('/').pop()}`;
+              },
+              setStatus(text) {
+                if (text && typeof setStatus === 'function') setStatus(text);
+              },
+              onRuntimeInitialized() {
+                clearTimeout(timer);
+                resolve();
+              }
+            };
+            loadScript('./sherpa-onnx/sherpa-onnx-asr.js')
+              .then(() => loadScript('./sherpa-onnx/sherpa-onnx.js'))
+              .catch(reject);
+          });
+        }
+        try {
+          await this._runtimeReady;
+        } catch (error) {
+          this._runtimeReady = null;
+          throw error;
+        }
+        if (!this._recognizer) {
+          this._recognizer = window.createOnlineRecognizer(window.Module);
+        }
       },
-      startStream() {},
-      acceptWaveform() {},
-      isReady() { return true; },
-      decode() {},
-      getResult() { return { text: '', isFinal: true }; },
-      isEndpoint() { return true; },
-      reset() {},
-      stop() {}
+      startStream() {
+        this._stream = this._recognizer.createStream();
+      },
+      acceptWaveform(samples) {
+        this._stream.acceptWaveform(16000, samples);
+      },
+      isReady() {
+        return this._recognizer.isReady(this._stream);
+      },
+      decode() {
+        this._recognizer.decode(this._stream);
+      },
+      getResult() {
+        const result = this._recognizer.getResult(this._stream);
+        const endpoint = this._recognizer.isEndpoint(this._stream);
+        return {
+          text: (result.text || '').toLowerCase(),
+          isFinal: Boolean(result.is_final || endpoint)
+        };
+      },
+      isEndpoint() {
+        return this._recognizer.isEndpoint(this._stream);
+      },
+      reset() {
+        this._recognizer.reset(this._stream);
+      },
+      stop() {
+        // Keep the loaded recognizer in WASM memory so restarting ASR is instant.
+        this._stream = null;
+      }
     };
 
     async function ensureAudioGraph() {
@@ -789,10 +846,8 @@
       }
       try {
         setStatus('正在加载本地 ASR 模型...');
-        if (!state.recognizer) {
-          state.recognizer = localAsrAdapter;
-          await state.recognizer.loadModel();
-        }
+        state.recognizer = localAsrAdapter;
+        await state.recognizer.loadModel();
         state.stream = state.recognizer;
         state.recognizer.startStream();
         await ensureAudioGraph();
