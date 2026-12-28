@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>本地 ASR 双语字幕播放器 MVP</title>
+  <style>
+    :root {
+      --bg: #101827;
+      --panel: #1b2433;
+      --panel-2: #253146;
+      --border: #374151;
+      --text: #f9fafb;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --danger: #f87171;
+      --warning: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    .app {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 430px;
+      height: 100vh;
+    }
+    .player-pane {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      border-right: 1px solid var(--border);
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .file-label, button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 8px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .file-label input { display: none; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    button:hover:not(:disabled), .file-label:hover { border-color: var(--accent); }
+    .switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 13px;
+      user-select: none;
+    }
+    .switch input { width: 16px; height: 16px; accent-color: var(--accent); }
+    .status {
+      margin-left: auto;
+      min-width: 180px;
+      max-width: 360px;
+      color: var(--muted);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .video-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    video { width: 100%; height: 100%; object-fit: contain; }
+    .overlay-subtitle {
+      position: absolute;
+      left: 50%;
+      bottom: 30px;
+      transform: translateX(-50%);
+      width: min(86%, 920px);
+      text-align: center;
+      pointer-events: none;
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: rgba(0,0,0,.35);
+      display: none;
+    }
+    .overlay-subtitle .en, .overlay-subtitle .zh { word-break: break-word; }
+    .overlay-subtitle .en { font-weight: 700; }
+    .overlay-subtitle .zh { margin-top: 6px; color: #d1d5db; }
+    .empty-tip {
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.8;
+      padding: 24px;
+    }
+    .right-pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--panel);
+    }
+    .settings {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      overflow-y: auto;
+      max-height: 46%;
+    }
+    h2 { margin: 0 0 12px; font-size: 15px; }
+    .setting-row {
+      display: grid;
+      grid-template-columns: 110px 1fr 58px;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .setting-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .setting-row input[type="color"] {
+      width: 40px; height: 28px; padding: 0;
+      border: 1px solid var(--border); border-radius: 6px;
+      background: transparent; cursor: pointer;
+    }
+    .setting-row input[type="text"] {
+      width: 100%; background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px;
+    }
+    .value { text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+    .notice {
+      margin-top: 10px;
+      padding: 9px 10px;
+      border: 1px solid rgba(248,113,113,.35);
+      background: rgba(248,113,113,.12);
+      color: #fecaca;
+      border-radius: 9px;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .subtitle-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .subtitle-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .subtitle-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 16px 24px;
+      scroll-behavior: smooth;
+    }
+    .subtitle-item {
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--panel-2);
+    }
+    .subtitle-item.interim { border-style: dashed; opacity: .78; }
+    .subtitle-time {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .subtitle-en, .subtitle-zh { word-break: break-word; }
+    .subtitle-en { font-weight: 700; }
+    .subtitle-zh { margin-top: 6px; color: #d1d5db; }
+    .placeholder { color: var(--muted); font-size: 12px; font-style: italic; }
+    .code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #e0f2fe;
+    }
+    @media (max-width: 980px) {
+      .app { grid-template-columns: 1fr; grid-template-rows: 55vh 45vh; }
+      .player-pane { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <section class="player-pane">
+      <div class="toolbar">
+        <label class="file-label">
+          选择本地视频
+          <input id="fileInput" type="file" accept="video/*" />
+        </label>
+
+        <button id="captureBtn">选择窗口/屏幕</button>
+        <button id="startAsrBtn" disabled>开始本地识别</button>
+        <button id="stopAsrBtn" disabled>停止识别</button>
+
+        <label class="switch">
+          <input id="nativeSubtitleToggle" type="checkbox" disabled />
+          显示原生软字幕
+        </label>
+
+        <span id="statusText" class="status">请选择本地视频文件</span>
+      </div>
+
+      <div class="video-wrap">
+        <video id="video" controls playsinline></video>
+
+        <div id="overlaySubtitle" class="overlay-subtitle">
+          <div id="overlayEn" class="en"></div>
+          <div id="overlayZh" class="zh"></div>
+        </div>
+
+        <div id="emptyTip" class="empty-tip">
+          可选择本地视频，或共享浏览器窗口/屏幕；右侧可配置英文大、中文小的双语字幕。<br />
+          第一版为本地英文 ASR 占位架构，中文翻译待接入。
+        </div>
+      </div>
+    </section>
+
+    <aside class="right-pane">
+      <div class="settings">
+        <h2>字幕样式配置</h2>
+
+        <div class="setting-row">
+          <label for="enFontSize">英文字号</label>
+          <input id="enFontSize" type="range" min="16" max="72" value="34" />
+          <span id="enFontSizeValue" class="value">34px</span>
+        </div>
+
+        <div class="setting-row">
+          <label for="zhFontSize">中文字号</label>
+          <input id="zhFontSize" type="range" min="10" max="40" value="18" />
+          <span id="zhFontSizeValue" class="value">18px</span>
+        </div>
+
+        <div class="setting-row">
+          <label for="enColor">英文颜色</label>
+          <input id="enColor" type="color" value="#ffffff" />
+          <span></span>
+        </div>
+
+        <div class="setting-row">
+          <label for="zhColor">中文颜色</label>
+          <input id="zhColor" type="color" value="#d1d5db" />
+          <span></span>
+        </div>
+
+        <div class="setting-row">
+          <label for="lineHeight">行距</label>
+          <input id="lineHeight" type="range" min="1.1" max="2.2" step="0.05" value="1.45" />
+          <span id="lineHeightValue" class="value">1.45</span>
+        </div>
+
+        <div class="setting-row">
+          <label for="bgOpacity">背景透明度</label>
+          <input id="bgOpacity" type="range" min="0" max="0.85" step="0.05" value="0.35" />
+          <span id="bgOpacityValue" class="value">0.35</span>
+        </div>
+
+        <div class="setting-row">
+          <label for="enFontFamily">英文字体</label>
+          <input id="enFontFamily" type="text" value="Arial, Helvetica, sans-serif" />
+          <span></span>
+        </div>
+
+        <div class="setting-row">
+          <label for="zhFontFamily">中文字体</label>
+          <input id="zhFontFamily" type="text" value="Microsoft YaHei, PingFang SC, sans-serif" />
+          <span></span>
+        </div>
+
+        <label class="switch">
+          <input id="overlayToggle" type="checkbox" checked />
+          在视频画面上显示当前字幕
+        </label>
+
+        <div id="envNotice" class="notice" style="display:none;"></div>
+        <div id="nativeNotice" class="notice" style="display:none;"></div>
+      </div>
+
+      <div class="subtitle-header">
+        <h2>实时字幕</h2>
+        <div class="subtitle-actions">
+          <button id="exportSrtBtn" disabled>导出 SRT</button>
+          <button id="exportJsonBtn" disabled>导出 JSON</button>
+          <button id="clearBtn" disabled>清空</button>
+        </div>
+      </div>
+
+      <div id="subtitleList" class="subtitle-list">
+        <div class="empty-tip">尚未生成字幕。</div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    // MVP: browser-local ASR interface placeholder.
+    // 1. Replace this adapter with sherpa-onnx WASM after the WASM loader and model
+    //    are downloaded locally.
+    // 2. The adapter below only exposes the same lifecycle the UI expects:
+    //    loadModel(), startStream(), acceptWaveform(), decode(), getResult(),
+    //    isEndpoint(), reset(), stop().
+    const state = {
+      video: null,
+      sourceType: 'file', // file | capture
+      captureStream: null,
+      audioContext: null,
+      sourceNode: null,
+      processor: null,
+      recognizer: null,
+      stream: null,
+      asrRunning: false,
+      asrStartTime: 0,
+      subtitles: [],
+      currentInterimId: null,
+      nativeTracks: [],
+      settings: {}
+    };
+
+    const el = {};
+    const domIds = [
+      'fileInput', 'captureBtn', 'video', 'startAsrBtn', 'stopAsrBtn', 'nativeSubtitleToggle',
+      'statusText', 'emptyTip', 'envNotice', 'nativeNotice', 'subtitleList', 'overlaySubtitle',
+      'overlayEn', 'overlayZh', 'overlayToggle', 'exportSrtBtn', 'exportJsonBtn',
+      'clearBtn', 'enFontSize', 'zhFontSize', 'enColor', 'zhColor', 'lineHeight',
+      'bgOpacity', 'enFontFamily', 'zhFontFamily', 'enFontSizeValue', 'zhFontSizeValue',
+      'lineHeightValue', 'bgOpacityValue'
+    ];
+
+    function initDom() {
+      domIds.forEach(id => el[id] = document.getElementById(id));
+      state.video = el.video;
+    }
+
+    function setStatus(text) {
+      el.statusText.textContent = text;
+    }
+
+    function getEnvironmentInfo() {
+      return {
+        secureContext: Boolean(window.isSecureContext),
+        protocol: location.protocol,
+        host: location.hostname,
+        isIframe: window.self !== window.top,
+        supportsGetDisplayMedia: Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia)
+      };
+    }
+
+    function describeEnvironment() {
+      const env = getEnvironmentInfo();
+
+      if (env.protocol === 'file:') {
+        return '当前通过 file:// 打开；浏览器禁止在本地文件页面调用屏幕共享。请启动本地 HTTP 服务，用 http://localhost: 访问。';
+      }
+      if (!env.secureContext) {
+        return '当前不是安全上下文；getDisplayMedia 仅支持 HTTPS、localhost 或 127.0.0.1。';
+      }
+      if (env.isIframe) {
+        return '当前页面可能运行在 iframe 中。若无法弹出共享窗口，请在 Chrome/Edge 独立标签页打开；父页面还需允许 display-capture 权限。';
+      }
+      if (!env.supportsGetDisplayMedia) {
+        return '当前浏览器或环境不支持 getDisplayMedia，请使用最新版 Chrome/Edge，并确认不是受限预览页。';
+      }
+      return '环境满足窗口/屏幕共享的基础要求。';
+    }
+
+    function renderEnvironmentStatus() {
+      const message = describeEnvironment();
+      el.envNotice.style.display = 'block';
+      el.envNotice.textContent = message;
+    }
+
+    function mapCaptureError(error) {
+      const name = error && error.name;
+      switch (name) {
+        case 'NotAllowedError':
+          return '共享权限被拒绝，或当前 iframe 未授予 display-capture。请在独立浏览器标签页重试，并允许屏幕共享。';
+        case 'NotFoundError':
+          return '没有找到可共享的窗口或屏幕。';
+        case 'NotReadableError':
+          return '共享内容读取失败，请重新选择窗口或标签页。';
+        case 'OverconstrainedError':
+          return '当前共享音视频约束不兼容，请取消后重试。';
+        case 'SecurityError':
+          return '当前安全环境不允许屏幕捕获。';
+        case 'AbortError':
+          return '共享已取消。';
+        default:
+          return error && error.message ? error.message : '窗口/屏幕共享失败';
+      }
+    }
+
+    function formatTime(seconds) {
+      if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+      const hours = Math.floor(seconds / 3600);
+      const minutes = Math.floor((seconds % 3600) / 60);
+      const secs = Math.floor(seconds % 60);
+      const ms = Math.floor((seconds - Math.floor(seconds)) * 1000);
+      return [hours, minutes, secs].map(n => String(n).padStart(2, '0')).join(':')
+        + '.' + String(ms).padStart(3, '0');
+    }
+
+    function formatSrtTime(seconds) {
+      return formatTime(seconds).replace('.', ',');
+    }
+
+    function readSettings() {
+      state.settings = {
+        enFontSize: el.enFontSize.value + 'px',
+        zhFontSize: el.zhFontSize.value + 'px',
+        enColor: el.enColor.value,
+        zhColor: el.zhColor.value,
+        lineHeight: Number(el.lineHeight.value),
+        bgOpacity: Number(el.bgOpacity.value),
+        enFontFamily: el.enFontFamily.value,
+        zhFontFamily: el.zhFontFamily.value
+      };
+      el.enFontSizeValue.textContent = state.settings.enFontSize;
+      el.zhFontSizeValue.textContent = state.settings.zhFontSize;
+      el.lineHeightValue.textContent = el.lineHeight.value;
+      el.bgOpacityValue.textContent = el.bgOpacity.value;
+    }
+
+    function applyStyles() {
+      readSettings();
+      const s = state.settings;
+      const bg = `rgba(0,0,0,${s.bgOpacity})`;
+
+      document.querySelectorAll('.subtitle-en').forEach(node => {
+        node.style.fontSize = s.enFontSize;
+        node.style.color = s.enColor;
+        node.style.fontFamily = s.enFontFamily;
+        node.style.lineHeight = s.lineHeight;
+      });
+
+      document.querySelectorAll('.subtitle-zh').forEach(node => {
+        node.style.fontSize = s.zhFontSize;
+        node.style.color = s.zhColor;
+        node.style.fontFamily = s.zhFontFamily;
+        node.style.lineHeight = s.lineHeight;
+      });
+
+      el.overlayEn.style.fontSize = s.enFontSize;
+      el.overlayEn.style.color = s.enColor;
+      el.overlayEn.style.fontFamily = s.enFontFamily;
+      el.overlayEn.style.lineHeight = s.lineHeight;
+
+      el.overlayZh.style.fontSize = s.zhFontSize;
+      el.overlayZh.style.color = s.zhColor;
+      el.overlayZh.style.fontFamily = s.zhFontFamily;
+      el.overlayZh.style.lineHeight = s.lineHeight;
+
+      el.overlaySubtitle.style.background = bg;
+    }
+
+    function updateNativeTracks() {
+      if (state.sourceType === 'capture') {
+        state.nativeTracks = [];
+        el.nativeSubtitleToggle.disabled = true;
+        el.nativeSubtitleToggle.checked = false;
+        el.nativeNotice.style.display = 'block';
+        el.nativeNotice.textContent = '窗口/屏幕共享不提供原生软字幕轨；画面中的烧录文字无法由 HTML 剥离。';
+        return;
+      }
+
+      state.nativeTracks = Array.from(state.video.textTracks || []);
+      if (!state.nativeTracks.length) {
+        el.nativeSubtitleToggle.disabled = true;
+        el.nativeSubtitleToggle.checked = false;
+        el.nativeNotice.style.display = 'block';
+        el.nativeNotice.textContent = '未检测到软字幕轨。若画面仍有文字，通常是硬字幕，HTML 无法关闭或剥离。';
+        return;
+      }
+      el.nativeSubtitleToggle.disabled = false;
+      el.nativeNotice.style.display = 'none';
+      state.nativeTracks.forEach(track => {
+        track.mode = el.nativeSubtitleToggle.checked ? 'showing' : 'hidden';
+      });
+    }
+
+    function bindNativeSubtitle() {
+      el.nativeSubtitleToggle.addEventListener('change', () => {
+        state.nativeTracks.forEach(track => {
+          track.mode = el.nativeSubtitleToggle.checked ? 'showing' : 'hidden';
+        });
+      });
+      state.video.addEventListener('loadedmetadata', updateNativeTracks);
+    }
+
+    function bindSettings() {
+      [
+        el.enFontSize, el.zhFontSize, el.enColor, el.zhColor, el.lineHeight,
+        el.bgOpacity, el.enFontFamily, el.zhFontFamily
+      ].forEach(input => input.addEventListener('input', applyStyles));
+
+      el.overlayToggle.addEventListener('change', () => {
+        el.overlaySubtitle.style.display = el.overlayToggle.checked ? 'block' : 'none';
+      });
+    }
+
+    function stopCaptureStream() {
+      if (state.captureStream) {
+        state.captureStream.getTracks().forEach(track => track.stop());
+        state.captureStream = null;
+      }
+      state.video.srcObject = null;
+    }
+
+    function bindFileInput() {
+      el.fileInput.addEventListener('change', async event => {
+        const file = event.target.files && event.target.files[0];
+        if (!file) return;
+        stopAsr();
+        clearSubtitles();
+        stopCaptureStream();
+
+        state.sourceType = 'file';
+        const url = URL.createObjectURL(file);
+        state.video.src = url;
+        el.emptyTip.style.display = 'none';
+        el.startAsrBtn.disabled = false;
+        updateNativeTracks();
+        setStatus(`已选择：${file.name}`);
+      });
+    }
+
+    async function startCapture() {
+      const env = getEnvironmentInfo();
+
+      if (!env.secureContext || !env.supportsGetDisplayMedia) {
+        setStatus('当前环境不能调用窗口/屏幕共享');
+        renderEnvironmentStatus();
+        return;
+      }
+
+      el.captureBtn.disabled = true;
+      setStatus('正在请求窗口/屏幕共享权限...');
+      renderEnvironmentStatus();
+
+      stopAsr();
+      clearSubtitles();
+      stopCaptureStream();
+
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: true
+        });
+
+        const audioTracks = stream.getAudioTracks();
+        if (!audioTracks.length) {
+          stream.getTracks().forEach(track => track.stop());
+          setStatus('未捕获到窗口/屏幕音频。请在共享选择中勾选“分享标签页/窗口音频”。');
+          return;
+        }
+
+        state.sourceType = 'capture';
+        state.captureStream = stream;
+        state.video.srcObject = stream;
+        await state.video.play();
+
+        el.emptyTip.style.display = 'none';
+        el.startAsrBtn.disabled = false;
+        updateNativeTracks();
+        setStatus('已共享窗口/屏幕；可开始本地识别');
+
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack) {
+          videoTrack.addEventListener('ended', () => {
+            stopAsr();
+            stopCaptureStream();
+            el.startAsrBtn.disabled = true;
+            setStatus('共享已结束');
+          });
+        }
+      } catch (error) {
+        console.error(error);
+        setStatus(`共享失败：${mapCaptureError(error)}`);
+      } finally {
+        el.captureBtn.disabled = false;
+      }
+    }
+
+    function bindCaptureButton() {
+      el.captureBtn.addEventListener('click', startCapture);
+    }
+
+    function clearSubtitles() {
+      state.subtitles = [];
+      state.currentInterimId = null;
+      el.subtitleList.innerHTML = '<div class="empty-tip">尚未生成字幕。</div>';
+      el.overlayEn.textContent = '';
+      el.overlayZh.textContent = '';
+      el.exportSrtBtn.disabled = true;
+      el.exportJsonBtn.disabled = true;
+      el.clearBtn.disabled = true;
+    }
+
+    function renderSubtitle(item) {
+      const existing = document.getElementById(item.id);
+      if (existing) {
+        existing.classList.toggle('interim', item.status === 'interim');
+        existing.querySelector('.subtitle-time').textContent =
+          `${formatTime(item.start)} → ${formatTime(item.end)}`;
+        existing.querySelector('.subtitle-en').textContent = item.source || '';
+        existing.querySelector('.subtitle-zh').textContent =
+          item.translation || '中文翻译待接入';
+        return;
+      }
+
+      const emptyTip = el.subtitleList.querySelector('.empty-tip');
+      if (emptyTip) emptyTip.remove();
+
+      const div = document.createElement('div');
+      div.id = item.id;
+      div.className = `subtitle-item ${item.status === 'interim' ? 'interim' : ''}`;
+      div.innerHTML = `
+        <div class="subtitle-time"></div>
+        <div class="subtitle-en"></div>
+        <div class="subtitle-zh placeholder"></div>
+      `;
+      div.querySelector('.subtitle-time').textContent =
+        `${formatTime(item.start)} → ${formatTime(item.end)}`;
+      div.querySelector('.subtitle-en').textContent = item.source || '';
+      div.querySelector('.subtitle-zh').textContent = item.translation || '中文翻译待接入';
+      el.subtitleList.appendChild(div);
+      applyStyles();
+      el.subtitleList.scrollTop = el.subtitleList.scrollHeight;
+    }
+
+    function updateOverlay(item) {
+      if (!el.overlayToggle.checked) return;
+      el.overlayEn.textContent = item.source || '';
+      el.overlayZh.textContent = item.translation || '中文翻译待接入';
+      el.overlaySubtitle.style.display = 'block';
+    }
+
+    function getCurrentClock() {
+      if (state.sourceType === 'file') return state.video.currentTime || 0;
+      if (state.audioContext) return Math.max(0, state.audioContext.currentTime - state.asrStartTime);
+      return 0;
+    }
+
+    function addOrUpdateSubtitle(result) {
+      const text = (result.text || '').trim();
+      if (!text) return;
+      const now = getCurrentClock();
+      const isFinal = Boolean(result.isFinal);
+
+      if (isFinal) {
+        const id = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const item = {
+          id,
+          start: Math.max(0, now - 2.5),
+          end: now,
+          source: text,
+          translation: '',
+          status: 'final'
+        };
+        state.subtitles.push(item);
+        state.currentInterimId = null;
+        renderSubtitle(item);
+        updateOverlay(item);
+      } else {
+        if (!state.currentInterimId) {
+          state.currentInterimId = `interim-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        }
+        const item = {
+          id: state.currentInterimId,
+          start: Math.max(0, now - 2.5),
+          end: now,
+          source: text,
+          translation: '',
+          status: 'interim'
+        };
+        renderSubtitle(item);
+        updateOverlay(item);
+      }
+
+      el.exportSrtBtn.disabled = false;
+      el.exportJsonBtn.disabled = false;
+      el.clearBtn.disabled = false;
+    }
+
+    // Placeholder local ASR adapter.
+    // In production, replace with sherpa-onnx WASM:
+    //   1. init module loader from local WASM files;
+    //   2. load ONNX model + tokens;
+    //   3. create online recognizer and online stream;
+    //   4. feed 16 kHz mono Float32Array;
+    //   5. decode and read result.text / result.isFinal.
+    const localAsrAdapter = {
+      async loadModel() {
+        // No real model is bundled in this MVP.
+        // The UI flow remains complete so the WASM integration can be plugged in here.
+        throw new Error('本地 ASR 模型尚未在当前演示包中挂载。请按 README 接入 sherpa-onnx WASM 与模型。');
+      },
+      startStream() {},
+      acceptWaveform() {},
+      isReady() { return true; },
+      decode() {},
+      getResult() { return { text: '', isFinal: true }; },
+      isEndpoint() { return true; },
+      reset() {},
+      stop() {}
+    };
+
+    async function ensureAudioGraph() {
+      if (state.audioContext) return;
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      state.audioContext = new AudioContextClass();
+
+      if (state.sourceType === 'capture') {
+        if (!state.captureStream) throw new Error('窗口/屏幕共享流已失效，请重新选择共享源。');
+        state.sourceNode = state.audioContext.createMediaStreamSource(state.captureStream);
+      } else {
+        state.sourceNode = state.audioContext.createMediaElementSource(state.video);
+      }
+
+      // MVP uses ScriptProcessor for simplicity.
+      // Production should replace it with AudioWorklet to avoid main-thread audio jitter.
+      state.processor = state.audioContext.createScriptProcessor(4096, 1, 1);
+      state.processor.onaudioprocess = event => {
+        if (!state.asrRunning || !state.stream) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const target = resampleLinear(input, state.audioContext.sampleRate, 16000);
+        state.stream.acceptWaveform(target);
+        if (state.recognizer.isReady(state.stream)) {
+          state.recognizer.decode(state.stream);
+          while (state.recognizer.isReady(state.stream)) {
+            const result = state.recognizer.getResult(state.stream);
+            addOrUpdateSubtitle(result);
+            if (state.recognizer.isEndpoint(state.stream)) {
+              state.recognizer.reset(state.stream);
+            }
+          }
+        }
+      };
+
+      state.sourceNode.connect(state.processor);
+      // For capture streams, do not route shared audio to speakers again.
+      if (state.sourceType === 'file') {
+        state.processor.connect(state.audioContext.destination);
+      }
+    }
+
+    function resampleLinear(input, fromRate, toRate) {
+      if (fromRate === toRate) return input.slice();
+      const ratio = fromRate / toRate;
+      const outputLength = Math.floor(input.length / ratio);
+      const output = new Float32Array(outputLength);
+      for (let i = 0; i < outputLength; i++) {
+        const pos = i * ratio;
+        const index = Math.floor(pos);
+        const fraction = pos - index;
+        const a = input[index] || 0;
+        const b = input[index + 1] || a;
+        output[i] = a * (1 - fraction) + b * fraction;
+      }
+      return output;
+    }
+
+    async function startAsr() {
+      const hasSource = state.sourceType === 'capture'
+        ? Boolean(state.captureStream)
+        : Boolean(state.video.src);
+      if (!hasSource) {
+        setStatus('请先选择本地视频，或共享窗口/屏幕');
+        return;
+      }
+      try {
+        setStatus('正在加载本地 ASR 模型...');
+        if (!state.recognizer) {
+          state.recognizer = localAsrAdapter;
+          await state.recognizer.loadModel();
+        }
+        state.stream = state.recognizer;
+        state.recognizer.startStream();
+        await ensureAudioGraph();
+        if (state.audioContext.state === 'suspended') {
+          await state.audioContext.resume();
+        }
+        state.asrStartTime = state.audioContext.currentTime;
+        state.asrRunning = true;
+        el.startAsrBtn.disabled = true;
+        el.stopAsrBtn.disabled = false;
+        setStatus('识别中：播放视频或窗口共享内容即可生成英文实时字幕');
+        if (state.sourceType === 'file' && state.video.paused) {
+          await state.video.play().catch(() => {
+            setStatus('识别已启动，请手动点击播放');
+          });
+        }
+      } catch (error) {
+        console.error(error);
+        setStatus(`ASR 启动失败：${error.message || error}`);
+        el.startAsrBtn.disabled = false;
+        el.stopAsrBtn.disabled = true;
+      }
+    }
+
+    function resetAudioGraph() {
+      if (state.processor) {
+        try { state.processor.disconnect(); } catch (_) {}
+      }
+      if (state.sourceNode) {
+        try { state.sourceNode.disconnect(); } catch (_) {}
+      }
+      if (state.audioContext) {
+        try { state.audioContext.close(); } catch (_) {}
+      }
+      state.processor = null;
+      state.sourceNode = null;
+      state.audioContext = null;
+    }
+
+    function stopAsr() {
+      state.asrRunning = false;
+      if (state.recognizer) {
+        try {
+          state.recognizer.decode && state.recognizer.decode(state.stream);
+          const result = state.recognizer.getResult && state.recognizer.getResult(state.stream);
+          if (result && result.text && result.text.trim()) addOrUpdateSubtitle(result);
+          state.recognizer.stop && state.recognizer.stop();
+        } catch (error) {
+          console.warn('Final flush failed:', error);
+        }
+      }
+      resetAudioGraph();
+      state.stream = null;
+      const hasSource = state.sourceType === 'capture'
+        ? Boolean(state.captureStream)
+        : Boolean(state.video.src);
+      el.startAsrBtn.disabled = !hasSource;
+      el.stopAsrBtn.disabled = true;
+      setStatus('识别已停止');
+    }
+
+    function downloadText(filename, text, mime) {
+      const blob = new Blob([text], { type: `${mime};charset=utf-8` });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function buildSrt() {
+      return state.subtitles
+        .filter(item => item.status === 'final' && item.source && item.source.trim())
+        .map((item, index) => {
+          const start = formatSrtTime(item.start);
+          const end = formatSrtTime(item.end);
+          const zh = item.translation && item.translation.trim();
+          const text = zh ? `${item.source}\n${zh}` : item.source;
+          return `${index + 1}\n${start} --> ${end}\n${text}\n`;
+        })
+        .join('\n');
+    }
+
+    function bindExport() {
+      el.exportSrtBtn.addEventListener('click', () => {
+        downloadText('subtitles.srt', buildSrt(), 'application/x-subrip');
+      });
+      el.exportJsonBtn.addEventListener('click', () => {
+        downloadText('subtitles.json', JSON.stringify(state.subtitles, null, 2), 'application/json');
+      });
+      el.clearBtn.addEventListener('click', clearSubtitles);
+    }
+
+    function bindPlayerEvents() {
+      state.video.addEventListener('seeked', () => {
+        if (state.asrRunning) {
+          setStatus('已跳转：建议暂停后重新开始识别，减少字幕错位');
+        }
+      });
+    }
+
+    function bindButtons() {
+      el.startAsrBtn.addEventListener('click', startAsr);
+      el.stopAsrBtn.addEventListener('click', stopAsr);
+    }
+
+    function init() {
+      initDom();
+      bindFileInput();
+      bindCaptureButton();
+      bindNativeSubtitle();
+      bindSettings();
+      bindExport();
+      bindPlayerEvents();
+      bindButtons();
+      renderEnvironmentStatus();
+      applyStyles();
+    }
+
+    init();
+  </script>
+</body>
+</html>
+<!-- （注：内容由AI生成） -->
